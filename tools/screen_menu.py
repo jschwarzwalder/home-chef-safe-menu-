@@ -1,44 +1,49 @@
-"""Screen a menu JSON file with the guest-allergen gate."""
+"""Classify a menu JSON file with the screening rules."""
 import argparse
 import json
 
-from src.rules import find_guest_allergens
+from src.rules import classify
+
+HIDDEN_BY_DEFAULT = {"EXCLUDE", "DONT_WASTE_THE_CLICK"}
+ORDER = ["ADAPTABLE", "REVIEW", "UNCLASSIFIED", "DONT_WASTE_THE_CLICK", "EXCLUDE"]
 
 
 def load_meals(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    # Accept either {"meals": [...]} or a bare list of meals.
     return data["meals"] if isinstance(data, dict) else data
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("path")
-    parser.add_argument(
-        "--passed",
-        action="store_true",
-        help="list meals that did NOT trip the allergen gate",
-    )
+    parser.add_argument("--all", action="store_true",
+                        help="also show EXCLUDE and DONT_WASTE_THE_CLICK meals with evidence")
     args = parser.parse_args()
 
     meals = load_meals(args.path)
-    flagged = [m for m in meals if find_guest_allergens(m)]
-    passed = [m for m in meals if not find_guest_allergens(m)]
+    results = [(m, classify(m)) for m in meals]
 
-    if args.passed:
-        for m in passed:
+    shown = 0
+    for status in ORDER:
+        if status in HIDDEN_BY_DEFAULT and not args.all:
+            continue
+        group = [(m, r) for m, r in results if r["status"] == status]
+        if not group:
+            continue
+        print(f"\n== {status} ({len(group)}) ==")
+        for m, r in group:
+            shown += 1
             print(f"{m.get('id')}  {m.get('name')}  ({m.get('tier')}, {m.get('servings')} servings)")
-        print(f"\n{len(passed)} of {len(meals)} meals passed the allergen gate")
-        print("Passing means no allergen text matched. It does not mean safe.")
-    else:
-        for m in flagged:
-            findings = find_guest_allergens(m)
-            kinds = sorted({f["allergen_type"] for f in findings})
-            print(f"EXCLUDE  {m.get('id')}  {m.get('name')}  {kinds}")
-            for f in findings:
-                print(f"           matched '{f['matched']}' in: {f['evidence'][:70]}")
-        print(f"\n{len(flagged)} of {len(meals)} meals flagged")
+            for a in r["adaptations"]:
+                print(f"    adapt: {a}")
+            if status in HIDDEN_BY_DEFAULT or status == "REVIEW":
+                for e in r["evidence"]:
+                    print(f"    because: {e[:80]}")
+
+    hidden = len(results) - shown
+    print(f"\n{shown} shown, {hidden} hidden (use --all to see them)")
+    print("These are screening results, not a medical safety determination.")
 
 
 if __name__ == "__main__":
