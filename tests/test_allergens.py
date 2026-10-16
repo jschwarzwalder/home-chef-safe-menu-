@@ -5,7 +5,11 @@ from src.rules import find_guest_allergens
 def meal(*ingredients):
     return {"id": "t1", "name": "Test Meal", "ingredients": list(ingredients)}
 
-
+def test_guest_gone_disables_allergen_gate(monkeypatch):
+    import src.rules as rules
+    monkeypatch.setattr(rules, "GUEST_PRESENT", False)
+    assert rules.find_guest_allergens(meal("Salmon (SALMON (SALMO SALAR))")) == []
+    
 def types(m):
     return {f["allergen_type"] for f in find_guest_allergens(m)}
 
