@@ -77,6 +77,26 @@ def _compile(terms):
 
 _ALLERGEN_PATTERNS = {k: _compile(v) for k, v in GUEST_ALLERGENS.items()}
 
+def classify(meal: dict) -> dict:
+    """Minimal classifier. Precedence: EXCLUDE > DONT_WASTE_THE_CLICK."""
+    allergens = find_guest_allergens(meal)
+    if allergens:
+        return {
+            "status": "EXCLUDE",
+            "reason": "Contains a guest allergen.",
+            "evidence": [f["evidence"] for f in allergens],
+        }
+
+    for ingredient in meal.get("ingredients", []):
+        if ingredient.lower().startswith("cream sauce base"):
+            return {
+                "status": "DONT_WASTE_THE_CLICK",
+                "reason": "Integral Cream Sauce Base is not practical to replace.",
+                "evidence": [ingredient],
+            }
+
+    # Placeholder: pepper, seasoning blends, and REVIEW are not handled yet.
+    return {"status": "UNCLASSIFIED", "reason": "No rule matched yet.", "evidence": []}
 
 def find_guest_allergens(meal: dict) -> list[dict]:
     """Return one finding per (ingredient, allergen_type) match."""
