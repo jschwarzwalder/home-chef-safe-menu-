@@ -104,7 +104,7 @@ def find_pepper(meal: dict) -> list[dict]:
 # GUEST_PRESENT = False. To remove entirely, delete this section and
 # tests/test_allergens.py.
 # =====================================================================
-GUEST_PRESENT = True
+GUEST_PRESENT = False
 GUEST_ALLERGENS = {
     "fish": [
         "salmon", "snapper", "tuna", "cod", "haddock", "halibut", "trout",

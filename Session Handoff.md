@@ -1,4 +1,4 @@
-# Session Handoff — October 13, 2026
+# Session Handoff — October 16, 2026
 
 ## Where We Left Off
 
@@ -19,6 +19,8 @@ Master Project Notes
 `README.md` remains the project-facing documentation.
 
 This handoff is intentionally shorter than the Master Project Notes. It records **current development state and recent decisions**, not the entire project history.
+
+**(updated Oct 16)** The practical rule engine now exists and runs end to end on real menu JSON. All work is committed locally (HEAD `5b821f5`). **Run `git push`**: the branch is 4 commits ahead of origin and the push has not been confirmed.
 
 ---
 
@@ -54,9 +56,41 @@ The separate `homechef` environment is also not the project environment.
 
 ---
 
-## Changes Since the August 28 Handoff
+## Changes Since the October 13 Handoff (new Oct 16)
 
-**Tests are green.** `python -m pytest` currently passes 96 tests. Plain `pytest` fails with `No module named 'src'` unless a `pytest.ini` (`pythonpath = .`, `testpaths = tests`) exists. Use `python -m pytest`.
+**Tests are green: 141 passing.** Use `python -m pytest`.
+
+**The rule engine is implemented in `src/rules.py`**, one file with bannered sections:
+
+- **PERMANENT: household pepper restriction.** `PEPPER_TERMS`, `_PEPPER_RE`, `_BELL_RE`, `KNOWN_SUBSTITUTIONS`, `_pepper_adaptation`, `find_pepper`. It never changes.
+- **TEMPORARY: guest allergies.** `GUEST_PRESENT`, `GUEST_ALLERGENS`, `find_guest_allergens`. When the guest leaves, set `GUEST_PRESENT = False`. To remove entirely, delete this section and `tests/test_allergens.py`.
+- **CLASSIFICATION.** `classify(meal)` returns `status`, `reason`, `evidence`, and `adaptations`.
+
+**Shifts in logic since the last handoff:**
+
+- **Pepper is now detected in ingredient text, not by title or metadata.** Paprika counts as pepper (decided). `spice_level` and meal titles are ignored.
+- **Pepper findings have three kinds.**
+  - `adaptable`: standalone Black Pepper or Red Pepper Flakes (omit), Garlic Pepper (garlic salt or powder), bell pepper as its own ingredient (remove), compound butter (plain butter), and anything in `KNOWN_SUBSTITUTIONS`.
+  - `review`: mixed components such as "Pepper and Onion Mix", which can't be picked apart.
+  - `block`: a prepared component whose ingredient text contains a pepper term and has no known adaptation. This maps to DON'T WASTE THE CLICK.
+- **`KNOWN_SUBSTITUTIONS` is the place for household workarounds.** It matches by exact ingredient name, so "Mayonnaise" is rescued but "Chipotle Mayonnaise" is not. Currently it holds Mayonnaise ("use your own mayo") and Mashed Potatoes ("use your own mashed potatoes"). To add a workaround, add one line to the dict. It only affects pepper findings, so allergens and Cream Sauce Base still outrank it.
+- **PROMISING is not emitted yet.** `classify` returns `UNCLASSIFIED` when no rule matched. Unknown seasoning blends and coconut are not handled, so calling a meal PROMISING would claim more than the code checks.
+- **Status precedence changed** to EXCLUDE > DONT_WASTE_THE_CLICK > REVIEW > ADAPTABLE > UNCLASSIFIED. DONT_WASTE_THE_CLICK is now an implemented status that outranks REVIEW.
+- **Guest allergen matching uses word boundaries**, so nutmeg and butternut do not match. Sesame, coconut, and oyster mushroom are not flagged.
+- **Dead code was deleted:** `src/classifier.py`, `is_excluded` and the legacy pepper lists, `evaluate_meals`, and `tests/test_rules.py`. Nothing else referenced them.
+- **New tool:** `python -m tools.screen_menu <json> [--all]`. By default it shows the non-excluded meals grouped by status. `--all` also shows EXCLUDE and DON'T WASTE THE CLICK meals with evidence. This replaced `tools/screen_allergens.py`.
+
+**Real results (`data/19-oct-2026-clean.json`, 26 meals):**
+
+- **ADAPTABLE (4):** Classic Chicken Parmesan, Fuss-Free Fig Mostarda Chicken (mayo), French Onion Soup (butter), Sheet Pan Mango Coconut Chicken (Garlic Pepper).
+- **DONT_WASTE_THE_CLICK (19):** mostly paprika in seasoning blends, plus Cream Sauce Base.
+- **EXCLUDE (3):** two salmon meals and the cashew chicken.
+
+**Known gap between the code and the rules below:** the Seasoning Blends section says a blend is not an automatic block. The current code blocks any blend whose ingredient text contains a pepper term, including paprika-only blends. That is stricter than the rules and is why only 4 meals survive. See open decision A.
+
+---
+
+## Earlier Changes (August 28 and October 13 Handoffs)
 
 **`--amount` semantics changed.** `is_included` in `src/clean_menu.py` now returns `MIN_SERVINGS <= meal_amount <= amount` (`MIN_SERVINGS = 2`).
 
@@ -66,14 +100,18 @@ The separate `homechef` environment is also not the project environment.
 - `get_meal_amount` is unchanged: an explicit 0 stays 0, and missing servings default to 2.
 - Against `tests/fixtures/sample-menu.json`: 4 meals for `amount=2`, 7 for `amount=4`. Meals 1011-1014 are 1-serving and are dropped.
 
-**Guest allergies were added.** The guest is allergic to fish, shellfish, and nuts (including peanuts). Confirmed allergens are a hard `EXCLUDE` gate that applies before ranking. They are never "adaptable", unlike pepper. Status precedence is EXCLUDE > REVIEW > ADAPTABLE > PROMISING. The full rules are in the Master Project Notes. Nothing is implemented in `rules.py` yet.
+**Guest allergies were added.** The guest is allergic to fish, shellfish, and nuts (including peanuts). Confirmed allergens are a hard `EXCLUDE` gate that applies before ranking. They are never "adaptable", unlike pepper. The full rules are in the Master Project Notes. **(updated Oct 16)** This is now implemented in `find_guest_allergens` and `classify`. See the status precedence above.
 
-**Open decisions:**
+**Open decisions (updated Oct 16):**
 
+- **C. Coconut.** It is REVIEW until the guest's coconut avoidance is specified. Not implemented, so Mango Coconut Chicken currently shows ADAPTABLE, which over-promises. If the guest must avoid coconut, add it to the hard allergen vocabulary instead.
+- **A. Paprika-only seasoning blends → REVIEW** instead of DONT_WASTE_THE_CLICK, since the household makes its own blends. This could rescue Marinara Pork Chop (Rotisserie seasoning), Tomato-y Turkey Meatballs and Herby Tzatziki Chicken (Chimichurri seasoning), and Mediterranean Pork Wraps (Seasoned Salt).
+- **Unknown seasoning blend and unknown pesto → REVIEW.** Not implemented.
+- **Pre-seasoned components** are only caught today if their ingredient text contains a pepper term. There is no dedicated rule yet.
 - Raw eggs are not in the allergy rules. Decide between a guest allergen (EXCLUDE) and a preparation concern (REVIEW).
-- Coconut is REVIEW until the guest's coconut avoidance is specified.
-
 - Tier fallback: decide how to re-include Culinary Collection and Premium (a flag, or an automatic fallback when fewer than 3 Standard candidates survive screening).
+- Minced Garlic and Chili Pepper (Seoul Beef) is blocked, though it is arguably a replaceable standalone item. Review later.
+- Not checked yet: recipe instructions, `contains` and `may contain` statements. The fixtures have no such fields.
 
 ---
 
@@ -88,6 +126,7 @@ src/clean_menu.py
 src/output.py
 src/debug_html.py
 tools/homechef_urls.py
+tools/screen_menu.py
 main.py
 tests/
 data/
@@ -97,10 +136,15 @@ README.md
 Session Handoff.md
 ```
 
+**(updated Oct 16)** `tools/screen_menu.py` is new. `src/classifier.py` is deleted. `main.py` is the old HTML-scraper debug script. It still runs and was left alone, and it may have an unused `build_output_json` import. Whether to delete it, or point it at `classify` on the JSON, is undecided.
+
+Tests: `tests/test_allergens.py` (guest), `tests/test_pepper.py` (pepper, substitutions, classify precedence), `tests/test_classify.py`, plus the existing parser, cleaner, and URL tests.
+
 Important captured data:
 
 ```text
 data/31-aug-2026.json
+data/19-oct-2026-clean.json
 ```
 
 Parser tests and fixtures exist under:
@@ -115,9 +159,10 @@ Before doing anything else next session:
 ```powershell
 git status
 python -m pytest
+python -m tools.screen_menu data\19-oct-2026-clean.json
 ```
 
-Then inspect the current parser/rule-engine state rather than rebuilding anything.
+Expect a clean tree, 141 passing tests, and the 4 ADAPTABLE meals listed above.
 
 ---
 
@@ -145,7 +190,7 @@ The captured Home Chef JSON is the important development fixture.
 
 **Do not restart parser development unless the tests or actual data show a problem.**
 
-The next major development work is connecting/validating the practical screening rules against the normalized parser output.
+**(updated Oct 16)** Practical screening is now connected to the JSON meal objects through `classify`. The remaining work is the REVIEW rules and the shortlist step.
 
 ---
 
@@ -162,6 +207,8 @@ The question is:
 The computer should eliminate obvious time-wasters and surface useful candidates.
 
 The human makes the final decision.
+
+The tool never describes a meal as "safe". Its output says it is a screening result, not a medical safety determination.
 
 ---
 
@@ -240,6 +287,8 @@ Season with pepper.
 
 This does not make the meal a bad candidate.
 
+(updated Oct 16: not implemented or testable yet, because the fixtures have no instructions field.)
+
 ---
 
 ## Compound Butter
@@ -257,6 +306,14 @@ Beurre Blanc Butter
 Plain butter may be substituted when practical.
 
 Do not automatically reject these meals.
+
+---
+
+## Known Household Substitutions (new Oct 16)
+
+Some prepared ingredients the household simply replaces with its own version. Examples are Mayonnaise and Mashed Potatoes. These live in `KNOWN_SUBSTITUTIONS` in `src/rules.py` and are matched by exact ingredient name. A meal blocked only by such an ingredient is ADAPTABLE.
+
+Do not suggest microwaving potatoes as a workaround.
 
 ---
 
@@ -330,6 +387,8 @@ That has already proven to be an undesirable solution.
 Seasoning blends are **not automatic exclusions**.
 
 This is an important correction to the older rules.
+
+(updated Oct 16: the code does not yet follow this section. See "Known gap" above and open decision A.)
 
 ### Known problematic blend
 
@@ -429,6 +488,8 @@ Do we have ≥ 3 appealing candidates?
 
 A result of zero or one technically "safe" meals is not useful if several meals could have been practically adapted.
 
+(updated Oct 16: the current menu yields 4 ADAPTABLE meals, one of which, Mango Coconut, still needs the coconut rule. The second pass that reconsiders review candidates is not built.)
+
 ---
 
 # Candidate Categories
@@ -438,6 +499,8 @@ The rule engine should move toward these practical categories:
 ### 🟢 PROMISING
 
 Straightforward meal with little/no adaptation required.
+
+(updated Oct 16: not emitted yet. `classify` returns `UNCLASSIFIED` until unknown blends and coconut are handled.)
 
 ### 🟢 ADAPTABLE
 
@@ -450,6 +513,8 @@ Bell Pepper → remove
 Garlic Pepper → garlic powder/salt
 Instruction pepper → omit
 Compound butter → plain butter
+Mayonnaise → use your own
+Mashed Potatoes → use your own
 ```
 
 ### 🟡 REVIEW
@@ -462,6 +527,7 @@ Examples:
 Unknown seasoning blend
 Ambiguous seasoning system
 Unclear prepared component
+Mixed pepper component (implemented)
 ```
 ### 🔴 EXCLUDE
 
@@ -525,6 +591,8 @@ The link is needed so the user can:
 3. locate the meal
 4. add it to the cart
 
+(updated Oct 16: `tools/screen_menu.py` does not print links yet.)
+
 ---
 
 # Recent Real-World Validation
@@ -562,6 +630,8 @@ The Rotisserie-Style Chicken meal also demonstrated that a broth concentrate can
 
 This is a useful example of why **practical adaptability** matters more than simplistic keyword rejection.
 
+(updated Oct 16: that selection included fish, which is now a guest allergen and an EXCLUDE.)
+
 ---
 
 # Tier / Cost Priority
@@ -574,20 +644,20 @@ Goal: find the cheapest meals first, and only add Culinary Collection and Premiu
 
 Preferred ordering priority:
 
-​```text
+```text
 Standard
     ↓
 Culinary Collection
     ↓
 Premium
-​```
+```
 
 Important:
 
-​```text
+```text
 Premium ≠ difficult
 Culinary Collection ≠ difficult
-​```
+```
 
 Tier describes purchasing/pricing priority, not cooking effort.
 
@@ -595,7 +665,7 @@ Tier describes purchasing/pricing priority, not cooking effort.
 
 # Current Technical Milestone
 
-The project is currently at:
+**(updated Oct 16)** The project is currently at:
 
 ```text
 structured Home Chef JSON
@@ -604,11 +674,11 @@ existing parser
         ↓
 normalized meal objects
         ↓
-PRACTICAL RULE ENGINE  ← next major work
+PRACTICAL RULE ENGINE  ← implemented for allergens, pepper, Cream Sauce Base
         ↓
-candidate classification
+candidate classification  ← classify(); REVIEW rules for blends/coconut still open
         ↓
-shortlist
+shortlist  ← next
         ↓
 human selection
 ```
@@ -632,42 +702,27 @@ Start with:
 ```powershell
 cd C:\Users\jschw\GitHub\home-chef-safe-menu\repo
 .\.venv\Scripts\Activate.ps1
+git push
 git status
 python -m pytest
 ```
 
-Then inspect:
+Then pick one open decision (C or A above, or unknown blend → REVIEW) and add **one failing behavior test** for it first.
+
+Original first real cases (updated Oct 16):
 
 ```text
-src/parser.py
-src/rules.py
-src/output.py
-tests/test_parser.py
-```
-
-Specifically determine:
-
-1. What normalized fields the parser currently produces.
-2. What the current rule engine expects.
-3. What tests already exist.
-4. What the smallest missing connection is.
-
-Then add **one behavior test** for the practical screening model.
-
-Good first real cases:
-
-```text
-Bell Pepper → adaptable
-Garlic Pepper → adaptable
-Instruction-only pepper → adaptable
-Compound Butter → adaptable
-Cream Sauce Base → don't waste the click
-Pre-seasoned component → don't waste the click
-Unknown seasoning blend → review
-Salmon → EXCLUDE
-Walnut Halves → EXCLUDE
-Peanut Butter → EXCLUDE
-Garlic Pepper + Walnut Halves → EXCLUDE
+Bell Pepper → adaptable                        DONE
+Garlic Pepper → adaptable                      DONE
+Instruction-only pepper → adaptable            not testable (no instructions field)
+Compound Butter → adaptable                    DONE
+Cream Sauce Base → don't waste the click       DONE
+Pre-seasoned component → don't waste the click partial (pepper terms only)
+Unknown seasoning blend → review               OPEN
+Salmon → EXCLUDE                               DONE
+Walnut Halves → EXCLUDE                        DONE
+Peanut Butter → EXCLUDE                        DONE
+Garlic Pepper + Walnut Halves → EXCLUDE        DONE
 ```
 
 Implement only the smallest behavior required by the test.
@@ -676,6 +731,7 @@ Run:
 
 ```powershell
 python -m pytest
+python -m tools.screen_menu data\19-oct-2026-clean.json
 ```
 
 Inspect the actual output before making the next change.
@@ -735,18 +791,20 @@ When the current milestone works:
 
 Do not invent additional work just because it could eventually be useful.
 
+Working notes (new Oct 16):
+
+- Verify that a pasted file or script actually replaced the old one before debugging output. Twice this session, results came from stale versions of `rules.py` and `screen_menu.py`.
+- `git add` the specific paths you changed, then check `git status`. `tools/` was missed once.
+- Delete dead code together with its tests. Check with `Select-String` that nothing else imports it first.
+
 ---
 
 # Immediate Resume Point
 
-The next useful technical question is:
+**(updated Oct 16)** The next useful question is:
 
-> **Can the existing normalized Home Chef meal objects be passed cleanly into a practical rule engine that distinguishes PROMISING, ADAPTABLE, REVIEW, and DON'T WASTE THE CLICK?**
+> **Should paprika-only seasoning blends, unknown blends, and coconut become REVIEW, so the engine matches the practical rules instead of blocking 19 of 26 meals?**
 
-That is where development should resume.
+The parser discovery is done, and the first version of the practical rule engine is working and committed.
 
-The parser discovery is done.
-
-The practical household rules are now much clearer.
-
-The next step is to encode those rules **carefully and test-first**, using the real captured menu data rather than inventing a giant speculative keyword list.
+The next step is to add the REVIEW rules **carefully and test-first**, using the real captured menu data rather than inventing a giant speculative keyword list.
