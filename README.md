@@ -74,7 +74,7 @@ The API response contains structured meal objects with information including:
 
  Depending on the response, the menu data can contain information such as:
 
- - Meal ID
+- Meal ID
 - Meal title
 - Meal subtitle
 - Meal description
@@ -510,7 +510,7 @@ bell pepper
 
  ## Sauce Systems
 
- Current blocked sauce systems include:
+ The legacy rule list (`is_excluded`) blocks these sauce systems; `classify()` does not use this list:
 
 ```
 pesto
@@ -522,6 +522,8 @@ marinara
 ```
 
  These are treated conservatively because prepared sauces can contain additional ingredients that are not obvious from the meal's primary ingredient name.
+
+ `classify()` instead flags a sauce only when a pepper term appears in its ingredient text.
 
  ## Hard Blocks
 
@@ -535,13 +537,21 @@ cream sauce base
 
  # Rule Engine
 
- The current low-level rule function is:
+ Meals are classified by the function:
+
+```
+classify(meal)
+```
+
+ It returns a status, a reason, the evidence found, and any suggested adaptations for the meal. It uses regular-expression matching on ingredient text.
+
+ The original low-level rule function is:
 
 ```
 is_excluded(text)
 ```
 
- It performs a case-insensitive ingredient text search against the configured exclusion terms.
+ It performs a case-insensitive ingredient text search against the configured exclusion terms. It is kept as legacy code because `tests/test_rules.py` still covers it, and it is not used by `classify()`.
 
  Conceptually:
 
@@ -576,11 +586,13 @@ def evaluate_meals(meals):
     return meals
 ```
 
- Therefore, the current system should **not** be described as having a completed automatic SAFE/BORDERLINE/NOT SAFE classification pipeline.
+ Classification is instead performed by `classify()` in `src/rules.py` and displayed by `tools/screen_menu.py`. `evaluate_meals()` is kept because other code may import it.
+
+ `classify()` assigns each meal one of these statuses, in order of precedence: EXCLUDE, DONT_WASTE_THE_CLICK, REVIEW, ADAPTABLE, UNCLASSIFIED. UNCLASSIFIED means no rule matched yet; it is not a safety determination.
 
  The immediate development goal is to connect the cleaned meal data to the rule engine and produce the final classification output.
 
-  Guest allergens (fish, shellfish, peanuts, and tree nuts) have been defined in the Master Project Notes as hard compatibility gates, separate from the pepper household restriction. They are **not yet implemented** in `src/rules.py`, which currently covers only the pepper/chili, sauce-system, and hard-block groups above.
+  Guest allergens (fish, shellfish, peanuts, and tree nuts) have been defined in the Master Project Notes as hard compatibility gates, separate from the pepper household restriction. They are implemented in `src/rules.py` as a temporary section controlled by `GUEST_PRESENT`, which is currently `False`, so guest-allergen screening is off. Set it to `True` when a guest is present. A meal containing a guest allergen is classified EXCLUDE.
 
 ---
 
@@ -735,7 +747,8 @@ home-chef-safe-menu/
     │   └── debug_html.py
     │
     ├── tools/
-    │   └── homechef_urls.py
+    │   ├── homechef_urls.py
+    │   └── screen_menu.py
     │
     ├── tests/
     │   ├── fixtures/
@@ -811,9 +824,11 @@ Home Chef Weekly JSON
         ▼
    Allergy Rule Engine
         │
-        ├── SAFE
-        ├── BORDERLINE
-        └── NOT SAFE
+        ├── EXCLUDE
+        ├── DONT_WASTE_THE_CLICK
+        ├── REVIEW
+        ├── ADAPTABLE
+        └── UNCLASSIFIED
         │
         ▼
  Structured Output
@@ -887,10 +902,22 @@ feat: generate structured recommendation output
 python -m pip install -r requirements.txt
 ```
 
+## Activate python enviroments
+
+```
+ .venv\Scripts\Activate.ps1   
+```
+
  ## Generate Home Chef URLs
 
 ```
 python tools/homechef_urls.py
+```
+
+Optional command for maximum weeks
+
+```
+python tools/homechef_urls.py --weeks 5    
 ```
 
  ## Clean a Saved Menu
@@ -900,6 +927,8 @@ python src/clean_menu.py data/14-sep-2026.json
 ```
 
  ## Clean for a Four-Serving Workflow
+
+ use `--amount 4` to include family meals in review
 
 ```
 python src/clean_menu.py data/14-sep-2026.json --amount 4
@@ -913,6 +942,14 @@ python src/clean_menu.py data/14-sep-2026.json --amount 4
 
 ```
 python src/clean_menu.py data/14-sep-2026.json --amount 4 --include culinary premium
+```
+
+## Filter meals 
+
+Now implemented is a tool that scans the JSON file and examines all of the ingredients in a meal to determine if it is ADAPTABLE, REVIEW, UNCLASSIFIED, DONT_WASTE_THE_CLICK or EXCLUDE. DONT_WASTE_THE_CLICK and EXCLUDE meals are hidden unless `--all` is added. 
+
+```
+python -m tools.screen_menu data\14-dec-2026-clean.json    
 ```
 
  ## Run the Main Application
@@ -981,6 +1018,8 @@ python -m pytest
 
 -- Automatically add Culinary Collection, then Premium, when too few Standard meals survive screening (the manual `--include` flag already exists)
 - Sort Standard meals first
+- Implement option to run from Tablet with Termux from F-Droid
+- Build bookmarklet or userscript to fetch menu details and screen meals (would require JavaScript)
 
  ## Phase 3 — Automated Menu Acquisition
 
@@ -991,6 +1030,7 @@ python -m pytest
  - Playwright
 - Home Chef API requests
 - Other browser/network automation
+- Javascript bookmarklet utilizing Firefox for Android with Violentmonkey
 
  The project should favor reliability and maintainability over prematurely committing to a particular acquisition method.
 
@@ -1042,3 +1082,4 @@ python -m pytest
 
  MIT License
 
+ 
