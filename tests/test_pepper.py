@@ -14,6 +14,8 @@ GARLIC_PEPPER = "Garlic Pepper (DEHYDRATED VEGETABLES (GARLIC, ONION), SPICES IN
 JERK = "Jerk Sauce (PINEAPPLE JUICE, GINGER, HOT PEPPERS, BLACK PEPPER, THYME)"
 MAYO = "Mayonnaise  (SOYBEAN OIL, WATER, EGGS, VINEGAR, PAPRIKA, NATURAL FLAVOR)"
 MASHED = "Mashed Potatoes (COOKED POTATOES (POTATOES, WATER), WHOLE MILK, BLACK PEPPER)"
+BLACK_GARLIC = "Black Garlic Seasoning (FERMENTED BLACK GARLIC, DEHYDRATED VEGETABLES (GARLIC, RED BELL PEPPERS, PARSLEY), SUGAR, SALT, NATURAL BUTTER FLAVOR (MILK), CITRIC ACID, SILICON DIOXIDE (TO PREVENT CAKING), LEMON OIL)"
+STEAK_SEASONING = "Steak Seasoning (SALT, DEHYDRATE GARLIC, SPICES, SPICES EXTRACTIVES, EXTRACTIVES OF PAPRIKA)"
 
 def test_garlic_pepper_is_adaptable():
     f = find_pepper(meal(GARLIC_PEPPER))
@@ -57,7 +59,6 @@ def test_not_spicy_metadata_is_ignored():
 
 
 @pytest.mark.parametrize("ingredient", [
-    "Marinara Sauce (TOMATO PUREE, SPICE, SALT)",
     "Peppercorn-free Salt",
     "Butter Crackers (FLOUR, SALT)",
     "Cream Cheese (PASTEURIZED MILK AND CREAM, SALT)",
@@ -66,7 +67,13 @@ def test_no_pepper_false_positives(ingredient):
     assert find_pepper(meal(ingredient)) == []
 
 
-def test_classify_jerk_is_dont_waste_the_click():
+def test_classify_jerk_is_review():
+    assert classify(meal("Chicken", JERK))["status"] == "REVIEW"
+
+
+def test_classify_jerk_is_dont_waste_the_click_when_blocks_stay_hidden(monkeypatch):
+    import src.rules as rules
+    monkeypatch.setattr(rules, "PEPPER_BLOCKS_GO_TO_REVIEW", False)
     assert classify(meal("Chicken", JERK))["status"] == "DONT_WASTE_THE_CLICK"
 
 
@@ -110,3 +117,52 @@ def test_classify_mayo_only_meal_is_adaptable():
 def test_substitution_does_not_rescue_cream_sauce_base():
     r = classify(meal(MASHED, "Cream Sauce Base (LIGHT CREAM, WATER)"))
     assert r["status"] == "DONT_WASTE_THE_CLICK"
+
+
+def test_bell_pepper_inside_seasoning_blend_is_review():
+    f = find_pepper(meal(BLACK_GARLIC))
+    assert [x["kind"] for x in f] == ["review"]
+    assert f[0]["matched"] == ["bell pepper"]
+
+
+def test_prepared_seasoning_with_paprika_extractive_is_block():
+    assert kinds(meal(STEAK_SEASONING)) == ["block"]
+
+
+@pytest.mark.parametrize("ingredient", [
+    "Basil Pesto (BASIL, CANOLA OIL, GARLIC)",
+    "BBQ Sauce (WATER, SUGAR, VINEGAR)",
+    "Marinara Sauce (TOMATO PUREE, SPICE, SALT)",
+    "Chimichurri (PARSLEY, OIL)",
+    "Katsu Sauce (SOY SAUCE, SUGAR)",
+    "Harissa",
+])
+def test_named_sauce_is_review(ingredient):
+    assert kinds(meal(ingredient)) == ["review"]
+
+
+def test_named_sauce_with_pepper_is_block():
+    assert kinds(meal("BBQ Sauce (WATER, SUGAR, PAPRIKA)")) == ["block"]
+
+
+def test_classify_bell_pepper_blend_is_review():
+    r = classify(meal("Chicken", BLACK_GARLIC))
+    assert r["status"] == "REVIEW"
+    assert "Black Garlic Seasoning: bell pepper" in r["flags"]
+
+
+def test_classify_prepared_seasoning_is_review():
+    r = classify(meal("Ground Beef", STEAK_SEASONING))
+    assert r["status"] == "REVIEW"
+    assert "Steak Seasoning: paprika" in r["flags"]
+
+
+def test_classify_review_lists_the_easy_swaps_too():
+    r = classify(meal(GARLIC_PEPPER, BLACK_GARLIC))
+    assert r["status"] == "REVIEW"
+    assert any(a.startswith("Garlic Pepper") for a in r["adaptations"])
+
+
+def test_classify_named_sauce_is_review():
+    r = classify(meal("Chicken", "Basil Pesto (BASIL, CANOLA OIL, GARLIC)"))
+    assert r["status"] == "REVIEW"

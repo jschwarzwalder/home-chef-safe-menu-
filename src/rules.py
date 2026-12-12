@@ -43,6 +43,16 @@ _BELL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Prepared sauces that always go to REVIEW, even when no pepper word shows up in
+# their ingredient text, so a person can decide whether to swap or skip them.
+SAUCE_REVIEW_TERMS = ["pesto", "bbq sauce", "chimichurri", "harissa", "katsu sauce", "marinara"]
+
+# True: a prepared component that contains pepper (a seasoning blend, sausage,
+# sauce...) sends the meal to REVIEW so a person can decide whether to swap or
+# omit it. Only an integral Cream Sauce Base is still DONT_WASTE_THE_CLICK.
+# False restores the old behavior (those meals are hidden as DONT_WASTE_THE_CLICK).
+PEPPER_BLOCKS_GO_TO_REVIEW = True
+
 # Ingredients the household can swap for its own version.
 # Key: lowercase ingredient name (the text before the first parenthesis).
 # To add one: add a line here. To retire one: delete it.
@@ -73,6 +83,7 @@ def find_pepper(meal: dict) -> list[dict]:
     findings = []
     for ingredient in meal.get("ingredients", []):
         name = _ingredient_name(ingredient)
+        before = len(findings)  # NEW
 
         # Mixed components (e.g. "Pepper and Onion Mix") can't be simply picked apart.
         if "mix" in name.lower() and (_BELL_RE.search(ingredient) or _PEPPER_RE.search(name)):
@@ -96,8 +107,14 @@ def find_pepper(meal: dict) -> list[dict]:
             else:
                 findings.append({"kind": "review", "evidence": ingredient,
                                  "matched": ["bell pepper"], "adaptation": None})
-    return findings
 
+        # NEW: a named sauce with no pepper finding still goes to REVIEW.
+        if len(findings) == before:
+            sauce = next((s for s in SAUCE_REVIEW_TERMS if s in name.lower()), None)
+            if sauce:
+                findings.append({"kind": "review", "evidence": ingredient,
+                                 "matched": [sauce], "adaptation": None})
+    return findings
 
 # =====================================================================
 # TEMPORARY: guest allergies. When the guest leaves, set
@@ -162,37 +179,52 @@ def find_guest_allergens(meal: dict) -> list[dict]:
 # =====================================================================
 # CLASSIFICATION: combines the sections above.
 # =====================================================================
+def _flag(evidence: str, matched) -> str:
+    """Short reason for display, never cut off: 'Steak Seasoning: paprika'."""
+    if isinstance(matched, (list, tuple)):
+        matched = ", ".join(matched)
+    return f"{_ingredient_name(evidence)}: {matched}"
+
+
 def classify(meal: dict) -> dict:
     """Precedence: EXCLUDE > DONT_WASTE_THE_CLICK > REVIEW > ADAPTABLE > UNCLASSIFIED."""
     allergens = find_guest_allergens(meal)
     if allergens:
         return {"status": "EXCLUDE", "reason": "Contains a guest allergen.",
-                "evidence": [f["evidence"] for f in allergens], "adaptations": []}
+                "evidence": [f["evidence"] for f in allergens], "adaptations": [],
+                "flags": [_flag(f["evidence"], f["matched"]) for f in allergens]}
 
     cream = [i for i in meal.get("ingredients", []) if i.lower().startswith("cream sauce base")]
     pepper = find_pepper(meal)
-    blocks = [f["evidence"] for f in pepper if f["kind"] == "block"]
+    blocks = [f for f in pepper if f["kind"] == "block"]
+    adaptable = [f for f in pepper if f["kind"] == "adaptable"]
+    adaptations = [f"{_ingredient_name(f['evidence'])}: {f['adaptation']}" for f in adaptable]
 
-    if cream or blocks:
+    if cream or (blocks and not PEPPER_BLOCKS_GO_TO_REVIEW):
         reason = ("Integral Cream Sauce Base is not practical to replace."
                   if cream else "Prepared component contains pepper or paprika.")
         return {"status": "DONT_WASTE_THE_CLICK", "reason": reason,
-                "evidence": cream + blocks, "adaptations": []}
+                "evidence": cream + [f["evidence"] for f in blocks], "adaptations": [],
+                "flags": [f"{_ingredient_name(i)}: integral to the dish" for i in cream]
+                         + [_flag(f["evidence"], f["matched"]) for f in blocks]}
 
-    reviews = [f["evidence"] for f in pepper if f["kind"] == "review"]
-    if reviews:
-        return {"status": "REVIEW", "reason": "Combined or mixed pepper component needs a human look.",
-                "evidence": reviews, "adaptations": []}
+    # With PEPPER_BLOCKS_GO_TO_REVIEW, prepared components that contain pepper land here too.
+    flagged = [f for f in pepper if f["kind"] in ("review", "block")]
+    if flagged:
+        reason = ("Prepared component contains pepper or paprika; decide whether to swap or omit it."
+                  if blocks else "Combined, mixed, or sauce component needs a human look.")
+        return {"status": "REVIEW", "reason": reason,
+                "evidence": [f["evidence"] for f in flagged], "adaptations": adaptations,
+                "flags": [_flag(f["evidence"], f["matched"]) for f in flagged]}
 
-    adaptable = [f for f in pepper if f["kind"] == "adaptable"]
     if adaptable:
         return {"status": "ADAPTABLE", "reason": "Pepper is removable or replaceable.",
-                "evidence": [f["evidence"] for f in adaptable],
-                "adaptations": [f"{_ingredient_name(f['evidence'])}: {f['adaptation']}" for f in adaptable]}
+                "evidence": [f["evidence"] for f in adaptable], "adaptations": adaptations,
+                "flags": [_flag(f["evidence"], f["matched"]) for f in adaptable]}
 
     # Unknown seasoning blends and coconut are not handled yet.
-    return {"status": "UNCLASSIFIED", "reason": "No rule matched yet.", "evidence": [], "adaptations": []}
-
+    return {"status": "UNCLASSIFIED", "reason": "No rule matched yet.", "evidence": [],
+            "adaptations": [], "flags": []}
 
 ## Temporary pass-through, kept because other code may import it.
 def evaluate_meals(meals):
