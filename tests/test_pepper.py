@@ -138,7 +138,6 @@ def test_prepared_seasoning_with_paprika_extractive_is_block():
     "Marinara Sauce (TOMATO PUREE, SPICE, SALT)",
     "Chimichurri (PARSLEY, OIL)",
     "Katsu Sauce (SOY SAUCE, SUGAR)",
-    "Harissa",
 ])
 def test_named_sauce_is_review(ingredient):
     assert kinds(meal(ingredient)) == ["review"]

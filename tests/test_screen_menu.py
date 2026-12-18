@@ -71,3 +71,39 @@ def test_all_shows_dont_waste_the_click(tmp_path, monkeypatch, capsys):
     out = run_screen(tmp_path, monkeypatch, capsys, "14-dec-2026-clean.json", m, extra=("--all",))
     assert "== DONT_WASTE_THE_CLICK (1) ==" in out
     assert "mealId=t1&menuSlug=14-dec-2026" in out
+
+
+PESTO = "Basil Pesto (BASIL, CANOLA OIL, GARLIC)"
+BBQ = "BBQ Sauce (WATER, SUGAR, VINEGAR)"
+MARINARA = "Marinara Sauce (TOMATO PUREE, GARLIC)"
+MAYO = "Mayonnaise  (SOYBEAN OIL, WATER, EGGS, VINEGAR, PAPRIKA, NATURAL FLAVOR)"
+MASHED = "Mashed Potatoes (COOKED POTATOES (POTATOES, WATER), WHOLE MILK, BLACK PEPPER)"
+
+
+def named(name, *ingredients):
+    m = meal(*ingredients)
+    m["name"] = name
+    m["id"] = name.replace(" ", "-")
+    return m
+
+
+def test_review_meals_with_fewest_flags_come_first(tmp_path, monkeypatch, capsys):
+    three = named("Three Flags", PESTO, BBQ, MARINARA)
+    one = named("One Flag", PESTO)
+    two = named("Two Flags", PESTO, BBQ)
+    out = run_screen(tmp_path, monkeypatch, capsys, "14-dec-2026-clean.json", three, one, two)
+    assert out.index("One Flag") < out.index("Two Flags") < out.index("Three Flags")
+
+
+def test_equal_flags_with_fewer_swaps_come_first(tmp_path, monkeypatch, capsys):
+    swaps = named("Needs Swaps", PESTO, MAYO, MASHED)
+    clean = named("No Swaps", PESTO)
+    out = run_screen(tmp_path, monkeypatch, capsys, "14-dec-2026-clean.json", swaps, clean)
+    assert out.index("No Swaps") < out.index("Needs Swaps")
+
+
+def test_ties_keep_menu_order(tmp_path, monkeypatch, capsys):
+    first = named("First Meal", PESTO)
+    second = named("Second Meal", BBQ)
+    out = run_screen(tmp_path, monkeypatch, capsys, "14-dec-2026-clean.json", first, second)
+    assert out.index("First Meal") < out.index("Second Meal")

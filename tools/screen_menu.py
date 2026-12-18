@@ -52,6 +52,8 @@ def main():
         group = [(m, r) for m, r in results if r["status"] == status]
         if not group:
             continue
+        # Fewest flagged items first, then fewest swaps. Ties keep menu order.
+        group.sort(key=lambda pair: (len(pair[1].get("flags", [])), len(pair[1]["adaptations"])))
         print(f"\n== {status} ({len(group)}) ==")
         for m, r in group:
             shown += 1
