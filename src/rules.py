@@ -32,7 +32,7 @@ PEPPER_TERMS = [
     "black pepper", "white pepper", "crushed red pepper", "red pepper flakes",
     "cayenne", "chili", "chilies", "chile", "chiles", "chilli",
     "jalapeño", "jalapeno", "serrano", "habanero", "chipotle", "ancho",
-    "paprika", "piri piri", "piri-piri", "peppers?",
+    "paprika", "piri piri", "sriracha", "sambal", "gochujang", "piri-piri", "peppers?",
 ]
 _PEPPER_RE = re.compile(r"\b(?:" + "|".join(PEPPER_TERMS) + r")\b", re.IGNORECASE)
 
@@ -43,16 +43,6 @@ _BELL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Prepared sauces that always go to REVIEW, even when no pepper word shows up in
-# their ingredient text, so a person can decide whether to swap or skip them.
-SAUCE_REVIEW_TERMS = ["pesto", "bbq sauce", "chimichurri", "harissa", "katsu sauce", "marinara"]
-
-# True: a prepared component that contains pepper (a seasoning blend, sausage,
-# sauce...) sends the meal to REVIEW so a person can decide whether to swap or
-# omit it. Only an integral Cream Sauce Base is still DONT_WASTE_THE_CLICK.
-# False restores the old behavior (those meals are hidden as DONT_WASTE_THE_CLICK).
-PEPPER_BLOCKS_GO_TO_REVIEW = True
-
 # Ingredients the household can swap for its own version.
 # Key: lowercase ingredient name (the text before the first parenthesis).
 # To add one: add a line here. To retire one: delete it.
@@ -60,6 +50,40 @@ KNOWN_SUBSTITUTIONS = {
     "mayonnaise": "Use your own mayo.",
     "mashed potatoes": "Use your own mashed potatoes.",
 }
+
+# Sauces a person can usually swap for their own version. These always go to
+# REVIEW, even when no pepper word shows up in their ingredient text. Matched
+# against the ingredient name (the text before the first parenthesis), not the
+# meal name.
+SAUCE_REVIEW_TERMS = ["pesto", "bbq sauce", "chimichurri", "katsu sauce", "marinara"]
+
+# Spicy ingredients that are a strong no-go. A match makes the meal
+# DONT_WASTE_THE_CLICK. Matched against the ingredient name, like the list above.
+SPICY_NAME_TERMS = [
+    "hot honey", "hot sauce", "harissa", "sriracha", "sambal", "gochujang", "spicy",
+]
+
+# Chili heat anywhere in an ingredient's text (its name or its sub-ingredients)
+# is also a strong no-go. Paprika or black pepper alone is not: that is usually
+# a seasoning blend or sausage a person can swap for their own.
+_HEAT_RE = re.compile(
+    r"\b(?:chili|chilies|chile|chiles|chilli|jalapeño|jalapeno|serrano|habanero|"
+    r"chipotle|ancho|poblano|cayenne|piri piri|piri-piri|crushed red pepper|"
+    r"red pepper flakes|hot peppers?|sriracha|sambal|gochujang)\b",
+    re.IGNORECASE,
+)
+
+# True: a prepared component whose only pepper is paprika or black pepper (a
+# blend, sausage, dressing...) sends the meal to REVIEW so a person can decide
+# whether to swap or omit it. False: those meals are hidden as DONT_WASTE_THE_CLICK.
+# Chili heat and Cream Sauce Base are always DONT_WASTE_THE_CLICK.
+PEPPER_BLOCKS_GO_TO_REVIEW = True
+
+# Labels may list "SPICES" without naming them, and that can hide paprika, chili,
+# or pepper. True: a prepared component with unnamed spices (and no named pepper
+# finding) goes to REVIEW. False: ignore unnamed spices.
+FLAG_UNSPECIFIED_SPICES = True
+_SPICES_RE = re.compile(r"\bspices?\b", re.IGNORECASE)
 
 def _ingredient_name(ingredient: str) -> str:
     return ingredient.split(" (")[0].strip()
@@ -83,7 +107,14 @@ def find_pepper(meal: dict) -> list[dict]:
     findings = []
     for ingredient in meal.get("ingredients", []):
         name = _ingredient_name(ingredient)
-        before = len(findings)  # NEW
+        before = len(findings)
+
+        # A spicy ingredient by name is a strong no-go.
+        spicy = next((s for s in SPICY_NAME_TERMS if s in name.lower()), None)
+        if spicy:
+            findings.append({"kind": "block", "hot": True, "evidence": ingredient,
+                             "matched": [spicy], "adaptation": None})
+            continue
 
         # Mixed components (e.g. "Pepper and Onion Mix") can't be simply picked apart.
         if "mix" in name.lower() and (_BELL_RE.search(ingredient) or _PEPPER_RE.search(name)):
@@ -98,6 +129,7 @@ def find_pepper(meal: dict) -> list[dict]:
             adaptation = _pepper_adaptation(name)
             findings.append({
                 "kind": "adaptable" if adaptation else "block",
+                "hot": not adaptation and bool(_HEAT_RE.search(without_bell)),
                 "evidence": ingredient, "matched": hits, "adaptation": adaptation,
             })
         elif _BELL_RE.search(ingredient):
@@ -108,13 +140,16 @@ def find_pepper(meal: dict) -> list[dict]:
                 findings.append({"kind": "review", "evidence": ingredient,
                                  "matched": ["bell pepper"], "adaptation": None})
 
-        # NEW: a named sauce with no pepper finding still goes to REVIEW.
         if len(findings) == before:
             sauce = next((s for s in SAUCE_REVIEW_TERMS if s in name.lower()), None)
             if sauce:
                 findings.append({"kind": "review", "evidence": ingredient,
                                  "matched": [sauce], "adaptation": None})
+            elif FLAG_UNSPECIFIED_SPICES and _SPICES_RE.search(ingredient):
+                findings.append({"kind": "review", "evidence": ingredient,
+                                 "matched": ["unspecified spices"], "adaptation": None})
     return findings
+
 
 # =====================================================================
 # TEMPORARY: guest allergies. When the guest leaves, set
@@ -197,18 +232,23 @@ def classify(meal: dict) -> dict:
     cream = [i for i in meal.get("ingredients", []) if i.lower().startswith("cream sauce base")]
     pepper = find_pepper(meal)
     blocks = [f for f in pepper if f["kind"] == "block"]
+    hot = [f for f in blocks if f.get("hot")]
     adaptable = [f for f in pepper if f["kind"] == "adaptable"]
     adaptations = [f"{_ingredient_name(f['evidence'])}: {f['adaptation']}" for f in adaptable]
 
-    if cream or (blocks and not PEPPER_BLOCKS_GO_TO_REVIEW):
-        reason = ("Integral Cream Sauce Base is not practical to replace."
-                  if cream else "Prepared component contains pepper or paprika.")
+    if cream or hot or (blocks and not PEPPER_BLOCKS_GO_TO_REVIEW):
+        if cream:
+            reason = "Integral Cream Sauce Base is not practical to replace."
+        elif hot:
+            reason = "Contains chili or other spicy heat that is not practical to replace."
+        else:
+            reason = "Prepared component contains pepper or paprika."
         return {"status": "DONT_WASTE_THE_CLICK", "reason": reason,
                 "evidence": cream + [f["evidence"] for f in blocks], "adaptations": [],
                 "flags": [f"{_ingredient_name(i)}: integral to the dish" for i in cream]
                          + [_flag(f["evidence"], f["matched"]) for f in blocks]}
 
-    # With PEPPER_BLOCKS_GO_TO_REVIEW, prepared components that contain pepper land here too.
+    # With PEPPER_BLOCKS_GO_TO_REVIEW, paprika or black pepper blends land here too.
     flagged = [f for f in pepper if f["kind"] in ("review", "block")]
     if flagged:
         reason = ("Prepared component contains pepper or paprika; decide whether to swap or omit it."
@@ -225,6 +265,7 @@ def classify(meal: dict) -> dict:
     # Unknown seasoning blends and coconut are not handled yet.
     return {"status": "UNCLASSIFIED", "reason": "No rule matched yet.", "evidence": [],
             "adaptations": [], "flags": []}
+
 
 ## Temporary pass-through, kept because other code may import it.
 def evaluate_meals(meals):
